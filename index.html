@@ -45,7 +45,10 @@
 <div class="wrap">
   <div class="top">
     <div class="status" id="status">Niet verbonden</div>
-    <button id="connectBtn">Verbind</button>
+    <div style="display:flex; gap:8px">
+      <button id="demoBtn" class="ghost">Demo</button>
+      <button id="connectBtn">Verbind</button>
+    </div>
   </div>
 
   <div class="hr"><span class="num" id="hr">--</span> <span class="unit">bpm</span></div>
@@ -183,6 +186,23 @@ async function onDisconnect() {
   $('status').textContent = 'Niet verbonden. Tik op Opnieuw.';
 }
 function alertStatus(msg) { $('status').textContent = msg; }
+
+// ---------- Demo: nep-hartslag om de app te bekijken zonder sporten ----------
+let demoTimer = null, demoHr = 75;
+$('demoBtn').onclick = () => {
+  if (demoTimer) {
+    clearInterval(demoTimer); demoTimer = null;
+    $('demoBtn').textContent = 'Demo'; $('status').textContent = 'Demo gestopt';
+    return;
+  }
+  $('demoBtn').textContent = 'Stop demo'; $('status').textContent = 'Demo (nep-hartslag)';
+  demoTimer = setInterval(() => {
+    const ph = session.running && session.plan.length ? session.plan[session.idx] : null;
+    const target = !session.running ? 75 : (ph && ph.name === 'Sprint' ? cfg.maxHr - 10 : bpmAt(.62));
+    demoHr += (target - demoHr) * 0.18 + (Math.random() - 0.5) * 3;
+    onHr(Math.round(demoHr));
+  }, 1000);
+};
 
 // ---------- Hartslag verwerken ----------
 const history = []; // {t, hr}
