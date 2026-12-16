@@ -57,6 +57,10 @@
   label { font-size:12px; color:rgba(255,255,255,.7); display:block; margin-bottom:3px; }
   input { width:100%; font:inherit; font-size:17px; padding:9px; border-radius:10px; border:0; background:rgba(255,255,255,.12); color:#fff; }
   .hint { font-size:13px; color:rgba(255,255,255,.65); line-height:1.4; margin:0; }
+  .hitem { background:rgba(255,255,255,.06); border-radius:12px; padding:10px; font-size:14px; line-height:1.4; }
+  .hitem b { font-size:15px; }
+  .hitem .zb span { display:block; height:100%; }
+  .hitem .zb { display:flex; height:8px; border-radius:4px; overflow:hidden; margin-top:6px; background:rgba(255,255,255,.08); }
   .closeRow { display:flex; justify-content:space-between; align-items:center; }
 </style>
 </head>
@@ -160,6 +164,16 @@
         <div><label>Duur (min)</label><input data-k="e_dur" type="number" inputmode="numeric"></div>
       </div>
       <button class="pick" style="width:100%">Kies rustige duurloop</button>
+    </div>
+
+    <div class="wcard">
+      <h3>Geschiedenis</h3>
+      <p class="hint">Elke training van langer dan 1 minuut wordt vanzelf hier bewaard, op deze telefoon in deze browser.</p>
+      <div id="hist" style="margin:10px 0; display:flex; flex-direction:column; gap:8px"></div>
+      <div class="row">
+        <button class="ghost" id="copyHist">Kopieer alles</button>
+        <button class="ghost" id="clearHist">Wis</button>
+      </div>
     </div>
 
     <div class="wcard">
@@ -352,7 +366,7 @@ $('startBtn').onclick = async () => {
   unlockAudio();
   const plan = buildPlan();
   if (!plan.length) { alertStatus('Deze training heeft geen blokken, check het menu'); return; }
-  Object.assign(session, { running:true, done:false, start:Date.now(), stopAt:0, zoneMs:[0,0,0,0,0,0], sum:0, n:0, max:0, plan, idx:0 });
+  Object.assign(session, { stoppedEarly:false, running:true, done:false, start:Date.now(), stopAt:0, zoneMs:[0,0,0,0,0,0], sum:0, n:0, max:0, plan, idx:0 });
   session.phaseEnd = Date.now() + plan[0].sec * 1000;
   $('startBtn').disabled = true; $('stopBtn').disabled = false;
   $('minusBtn').disabled = $('plusBtn').disabled = false;
@@ -379,7 +393,7 @@ function adjust(sec) {
 }
 $('minusBtn').onclick = () => adjust(-5);
 $('plusBtn').onclick = () => adjust(5);
-$('stopBtn').onclick = () => finish('Gestopt');
+$('stopBtn').onclick = () => { session.stoppedEarly = true; finish('Gestopt'); };
 
 function finish(label) {
   session.running = false; session.done = true; session.stopAt = Date.now(); clearInterval(tick);
@@ -390,6 +404,7 @@ function finish(label) {
   try { wakeLock?.release(); } catch(e) {}
   setTargetColor(Date.now());
   renderSummary(Date.now());
+  saveSession();
 }
 
 function updateTimer(now) {
@@ -426,6 +441,53 @@ function renderBars() {
 }
 const fmt = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
+// ---------- Geschiedenis ----------
+let hist = [];
+try { hist = JSON.parse(localStorage.getItem('hrz-hist') || '[]'); } catch(e) {}
+function saveSession() {
+  const dur = session.stopAt - session.start;
+  if (dur < 60000) return;
+  hist.unshift({
+    t: session.start, wo: cfg.workout, dur,
+    avg: session.n ? Math.round(session.sum / session.n) : null, max: session.max || null,
+    zones: session.zoneMs.slice(1).map(ms => Math.round(ms / 1000)),
+    full: session.idx >= session.plan.length - 1 && !session.stoppedEarly,
+  });
+  try { localStorage.setItem('hrz-hist', JSON.stringify(hist)); } catch(e) {}
+  renderHist();
+}
+const dateStr = t => new Date(t).toLocaleDateString('nl-NL', { weekday:'short', day:'numeric', month:'short' }) + ' ' +
+                     new Date(t).toLocaleTimeString('nl-NL', { hour:'2-digit', minute:'2-digit' });
+function histLine(h) {
+  return `${dateStr(h.t)} · ${WO_NAMES[h.wo]} · ${fmt(h.dur)} · gem ${h.avg ?? '--'} / max ${h.max ?? '--'} bpm` +
+         ` · zones 1-5: ${h.zones.map(s => fmt(s * 1000)).join(', ')}${h.full ? '' : ' (gestopt)'}`;
+}
+function renderHist() {
+  if (!hist.length) { $('hist').innerHTML = '<p class="hint">Nog geen trainingen.</p>'; return; }
+  $('hist').innerHTML = hist.map(h => {
+    const tot = h.zones.reduce((a, b) => a + b, 0) || 1;
+    const bar = h.zones.map((s, i) => `<span style="width:${s / tot * 100}%; background:${ZONES[i + 1].color}"></span>`).join('');
+    return `<div class="hitem"><b>${WO_NAMES[h.wo]}</b>${h.full ? '' : ' <span class="hint">(gestopt)</span>'}<br>
+      ${dateStr(h.t)} · ${fmt(h.dur)}<br>gem ${h.avg ?? '--'} · max ${h.max ?? '--'} bpm<div class="zb">${bar}</div></div>`;
+  }).join('');
+}
+$('copyHist').onclick = async () => {
+  const txt = hist.map(histLine).join('\n') || 'Nog geen trainingen';
+  try { await navigator.clipboard.writeText(txt); $('copyHist').textContent = 'Gekopieerd!'; }
+  catch (e) {
+    const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); $('copyHist').textContent = 'Gekopieerd!'; } catch (e2) { $('copyHist').textContent = 'Lukt niet'; }
+    ta.remove();
+  }
+  setTimeout(() => $('copyHist').textContent = 'Kopieer alles', 2000);
+};
+$('clearHist').onclick = () => {
+  if (!hist.length) return;
+  if (!confirm('Alle opgeslagen trainingen wissen?')) return;
+  hist = []; try { localStorage.setItem('hrz-hist', '[]'); } catch(e) {}
+  renderHist();
+};
+
 // ---------- Geluid ----------
 let actx = null;
 function unlockAudio() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch(e) {} }
@@ -440,7 +502,7 @@ function beep(freq, dur) {
   } catch(e) {}
 }
 
-markSelected(); renderZoneList(); renderBars(); setTargetColor(Date.now());
+markSelected(); renderZoneList(); renderBars(); setTargetColor(Date.now()); renderHist();
 </script>
 </body>
 </html>
