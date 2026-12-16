@@ -9,7 +9,7 @@
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html,body { margin:0; min-height:100%; }
   body { background:rgb(58,58,62); color:var(--fg); font-family:-apple-system,system-ui,sans-serif;
-         transition:background .3s; padding:14px 16px 24px; }
+         transition:background .8s; padding:14px 16px 24px; }
   .wrap { max-width:520px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
   .top { display:flex; justify-content:space-between; align-items:center; gap:8px; }
   .menuBtn { display:flex; align-items:center; gap:10px; padding:10px 14px; }
@@ -256,22 +256,18 @@ function buildPlan() {
 }
 
 // ---------- Kleur en doel ----------
-const GREEN = [35,150,80], RED = [210,45,45], GREY = [58,58,62];
-const colorOf = z => z === 5 ? RED : z === 2 ? GREEN : GREY;
-const rgb = c => `rgb(${c.map(Math.round).join(',')})`;
+// Kleur op basis van je hartslag t.o.v. je doel: blauw = harder, groen = goed, rood = rustiger, grijs = geen training/hartslag
+const GREY = 'rgb(58,58,62)', BLUE = 'rgb(40,100,210)', GREEN = 'rgb(35,150,80)', RED = 'rgb(210,45,45)';
 const curPhase = () => session.running ? session.plan[session.idx] : null;
 
-function setTargetColor(now) {
+function setTargetColor() {
   const ph = curPhase();
-  let col = colorOf(ph ? ph.zone : null);
-  if (ph) {
-    const next = session.plan[session.idx + 1], left = session.phaseEnd - now;
-    if (next && left < 5000) {   // laatste 5 sec: vervagen naar de volgende kleur
-      const t = 1 - Math.max(0, left) / 5000, nc = colorOf(next.zone);
-      col = col.map((v, i) => v + (nc[i] - v) * t);
-    }
+  let col = GREY;
+  if (ph && lastHr) {
+    const [lo, hi] = zoneRange(ph.zone);
+    col = lastHr < lo ? BLUE : (ph.zone < 5 && lastHr > hi) ? RED : GREEN;
   }
-  document.body.style.background = rgb(col);
+  document.body.style.background = col;
   renderTarget();
 }
 function renderTarget() {
@@ -345,7 +341,7 @@ function onHr(hr) {
   const z = zoneOf(hr);
   $('hr').textContent = hr;
   $('zone').textContent = 'je zit nu in ' + (z === 0 ? 'geen zone (rust)' : ZONES[z].name.toLowerCase() + ' · ' + ZONES[z].desc);
-  renderTarget();
+  setTargetColor();
 }
 
 // ---------- Training: timer + statistieken ----------
