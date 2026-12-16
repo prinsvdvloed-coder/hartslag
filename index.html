@@ -61,6 +61,10 @@
   .hitem b { font-size:15px; }
   .hitem .zb span { display:block; height:100%; }
   .hitem .zb { display:flex; height:8px; border-radius:4px; overflow:hidden; margin-top:6px; background:rgba(255,255,255,.08); }
+  .modal { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:min(92vw,420px);
+           background:#1c1c1e; border-radius:20px; padding:20px; }
+  .modal h2 { margin:0; font-size:22px; }
+  .modal button { width:100%; text-align:left; }
   .closeRow { display:flex; justify-content:space-between; align-items:center; }
 </style>
 </head>
@@ -168,7 +172,7 @@
 
     <div class="wcard">
       <h3>Geschiedenis</h3>
-      <p class="hint">Elke training van langer dan 1 minuut wordt vanzelf hier bewaard, op deze telefoon in deze browser.</p>
+      <p class="hint">Na elke training vraagt de app hoe het ging en past je volgende training daarop aan. Elke training van langer dan 1 minuut wordt vanzelf hier bewaard, op deze telefoon in deze browser.</p>
       <div id="hist" style="margin:10px 0; display:flex; flex-direction:column; gap:8px"></div>
       <div class="row">
         <button class="ghost" id="copyHist">Kopieer alles</button>
@@ -185,6 +189,28 @@
       </div>
       <p class="hint" id="zoneList"></p>
       <p class="hint" style="margin-top:8px">Zet de loopband op 1% helling. Zet in de Google Health-app "Del puls" aan voordat je op Verbind tikt.</p>
+    </div>
+  </div>
+</div>
+
+<!-- Feedback na training -->
+<div class="overlay" id="fbOverlay">
+  <div class="modal">
+    <div id="fbAsk">
+      <h2>Hoe ging het?</h2>
+      <p class="hint" style="margin:6px 0 14px">Op basis hiervan past de app je volgende training aan.</p>
+      <div style="display:flex; flex-direction:column; gap:10px">
+        <button data-fb="easy">😎 Te makkelijk</button>
+        <button data-fb="good">🙂 Goed te doen</button>
+        <button data-fb="hard">😮‍💨 Zwaar, maar gelukt</button>
+        <button data-fb="fail">😵 Te zwaar / niet afgemaakt</button>
+        <button class="ghost" data-fb="skip">Overslaan</button>
+      </div>
+    </div>
+    <div id="fbResult" style="display:none">
+      <h2 id="fbTitle"></h2>
+      <p id="fbText" style="line-height:1.45"></p>
+      <button id="fbClose" style="width:100%">Oké</button>
     </div>
   </div>
 </div>
@@ -404,7 +430,7 @@ function finish(label) {
   try { wakeLock?.release(); } catch(e) {}
   setTargetColor(Date.now());
   renderSummary(Date.now());
-  saveSession();
+  if (saveSession()) askFeedback();
 }
 
 function updateTimer(now) {
@@ -446,7 +472,7 @@ let hist = [];
 try { hist = JSON.parse(localStorage.getItem('hrz-hist') || '[]'); } catch(e) {}
 function saveSession() {
   const dur = session.stopAt - session.start;
-  if (dur < 60000) return;
+  if (dur < 60000) return false;
   hist.unshift({
     t: session.start, wo: cfg.workout, dur,
     avg: session.n ? Math.round(session.sum / session.n) : null, max: session.max || null,
@@ -455,19 +481,21 @@ function saveSession() {
   });
   try { localStorage.setItem('hrz-hist', JSON.stringify(hist)); } catch(e) {}
   renderHist();
+  return true;
 }
 const dateStr = t => new Date(t).toLocaleDateString('nl-NL', { weekday:'short', day:'numeric', month:'short' }) + ' ' +
                      new Date(t).toLocaleTimeString('nl-NL', { hour:'2-digit', minute:'2-digit' });
+const FB_LABEL = { easy:'te makkelijk', good:'goed', hard:'zwaar', fail:'te zwaar' };
 function histLine(h) {
   return `${dateStr(h.t)} · ${WO_NAMES[h.wo]} · ${fmt(h.dur)} · gem ${h.avg ?? '--'} / max ${h.max ?? '--'} bpm` +
-         ` · zones 1-5: ${h.zones.map(s => fmt(s * 1000)).join(', ')}${h.full ? '' : ' (gestopt)'}`;
+         ` · zones 1-5: ${h.zones.map(s => fmt(s * 1000)).join(', ')}${h.full ? '' : ' (gestopt)'}${h.fb ? ' · ' + FB_LABEL[h.fb] : ''}`;
 }
 function renderHist() {
   if (!hist.length) { $('hist').innerHTML = '<p class="hint">Nog geen trainingen.</p>'; return; }
   $('hist').innerHTML = hist.map(h => {
     const tot = h.zones.reduce((a, b) => a + b, 0) || 1;
     const bar = h.zones.map((s, i) => `<span style="width:${s / tot * 100}%; background:${ZONES[i + 1].color}"></span>`).join('');
-    return `<div class="hitem"><b>${WO_NAMES[h.wo]}</b>${h.full ? '' : ' <span class="hint">(gestopt)</span>'}<br>
+    return `<div class="hitem"><b>${WO_NAMES[h.wo]}</b>${h.full ? '' : ' <span class="hint">(gestopt)</span>'}${h.fb ? ' · ' + FB_LABEL[h.fb] : ''}<br>
       ${dateStr(h.t)} · ${fmt(h.dur)}<br>gem ${h.avg ?? '--'} · max ${h.max ?? '--'} bpm<div class="zb">${bar}</div></div>`;
   }).join('');
 }
@@ -487,6 +515,66 @@ $('clearHist').onclick = () => {
   hist = []; try { localStorage.setItem('hrz-hist', '[]'); } catch(e) {}
   renderHist();
 };
+
+// ---------- Feedback & schema aanpassen ----------
+function askFeedback() {
+  $('fbAsk').style.display = ''; $('fbResult').style.display = 'none';
+  $('fbOverlay').classList.add('open');
+}
+$('fbClose').onclick = () => $('fbOverlay').classList.remove('open');
+document.querySelectorAll('[data-fb]').forEach(b => b.onclick = () => handleFeedback(b.dataset.fb));
+
+function describe(wo) {
+  if (wo === 'interval') return `${cfg.i_rounds}× ${cfg.i_work} sec sprint, ${cfg.i_rest} sec rust`;
+  if (wo === 'tempo') return `${cfg.t_work} min tempo`;
+  return `${cfg.e_dur} min rustig`;
+}
+function stepUp(wo) {
+  if (wo === 'interval') {
+    if (cfg.i_rounds < 10) { cfg.i_rounds++; return null; }
+    if (cfg.i_work < 120) { cfg.i_work += 15; cfg.i_rounds = 6; return null; }
+    return 'Je zit op het maximum van dit schema. Zet de loopband bij de sprints 0,5 km/u sneller.';
+  }
+  if (wo === 'tempo') {
+    if (cfg.t_work < 20) { cfg.t_work += 2; return null; }
+    cfg.t_work = 14;
+    return 'Je zit op 20 min. Zet de loopband bij het tempoblok 0,5 km/u sneller; de duur gaat terug naar 14 min.';
+  }
+  if (cfg.e_dur < 40) { cfg.e_dur += 5; return null; }
+  return 'Je zit op 40 min. Dat is genoeg na je krachttraining; zet de loopband eventueel 0,5 km/u sneller.';
+}
+function stepDown(wo) {
+  if (wo === 'interval') {
+    if (cfg.i_rounds > 4) cfg.i_rounds--; else if (cfg.i_work > 30) { cfg.i_work -= 15; cfg.i_rounds = 6; }
+  } else if (wo === 'tempo') { cfg.t_work = Math.max(8, cfg.t_work - 2); }
+  else { cfg.e_dur = Math.max(15, cfg.e_dur - 5); }
+}
+function handleFeedback(fb) {
+  if (fb === 'skip') { $('fbOverlay').classList.remove('open'); return; }
+  const wo = cfg.workout, key = 'streak_' + wo, before = describe(wo);
+  if (hist[0]) { hist[0].fb = fb; try { localStorage.setItem('hrz-hist', JSON.stringify(hist)); } catch(e) {} }
+  let note = null, title, text;
+  if (fb === 'easy') {
+    note = stepUp(wo); cfg[key] = 0;
+    title = 'Lekker! Volgende keer zwaarder';
+  } else if (fb === 'good') {
+    cfg[key] = (cfg[key] || 0) + 1;
+    if (cfg[key] >= 2) { note = stepUp(wo); cfg[key] = 0; title = '2× goed gegaan, volgende keer zwaarder'; }
+    else title = 'Goed bezig! Nog 1× zo';
+  } else if (fb === 'hard') {
+    cfg[key] = 0; title = 'Sterk gedaan. Volgende keer hetzelfde';
+  } else {
+    stepDown(wo); cfg[key] = 0; title = 'Geen probleem. Volgende keer iets lichter';
+  }
+  save(); syncInputs(); renderHist();
+  const after = describe(wo);
+  text = (before === after ? `Volgende ${WO_NAMES[wo].toLowerCase()}: ${after}.` : `Volgende ${WO_NAMES[wo].toLowerCase()}: ${after} (was ${before}).`) +
+         (fb === 'good' && cfg[key] === 1 ? ' Gaat het de volgende keer weer goed, dan wordt hij zwaarder.' : '') +
+         (note ? ' ' + note : '');
+  $('fbTitle').textContent = title; $('fbText').textContent = text;
+  $('fbAsk').style.display = 'none'; $('fbResult').style.display = '';
+}
+function syncInputs() { document.querySelectorAll('input[data-k]').forEach(inp => inp.value = cfg[inp.dataset.k]); }
 
 // ---------- Geluid ----------
 let actx = null;
