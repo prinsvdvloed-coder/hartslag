@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hartslag Zones</title>
+<style>
+  :root { --bg:#111; --fg:#fff; --muted:#9a9a9a; --card:rgba(255,255,255,.08); }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; }
+  body { background:var(--bg); color:var(--fg); font-family:-apple-system,system-ui,sans-serif;
+         transition:background .3s; padding:16px; }
+  .wrap { max-width:520px; margin:0 auto; display:flex; flex-direction:column; gap:14px; padding-top:12px; }
+  .top { display:flex; justify-content:space-between; align-items:center; }
+  .status { font-size:14px; color:var(--muted); }
+  button { font:inherit; border:0; border-radius:14px; padding:14px 18px; background:#fff; color:#111; font-weight:600; }
+  button.ghost { background:var(--card); color:var(--fg); }
+  button:disabled { opacity:.4; }
+  .hr { text-align:center; padding:10px 0 0; }
+  .hr .num { font-size:120px; font-weight:800; line-height:1; font-variant-numeric:tabular-nums; }
+  .hr .unit { font-size:18px; color:rgba(255,255,255,.75); }
+  .zone { text-align:center; font-size:26px; font-weight:700; }
+  .zone small { display:block; font-size:15px; font-weight:500; opacity:.8; margin-top:2px; }
+  .card { background:var(--card); border-radius:18px; padding:14px; }
+  canvas { width:100%; height:110px; display:block; }
+  .phase { text-align:center; }
+  .phase .name { font-size:22px; font-weight:700; }
+  .phase .time { font-size:56px; font-weight:800; font-variant-numeric:tabular-nums; line-height:1.1; }
+  .phase .round { color:rgba(255,255,255,.8); }
+  .row { display:flex; gap:10px; }
+  .row > * { flex:1; }
+  label { font-size:13px; color:rgba(255,255,255,.75); display:block; margin-bottom:4px; }
+  input { width:100%; font:inherit; font-size:18px; padding:10px; border-radius:10px; border:0; background:rgba(255,255,255,.12); color:#fff; }
+  .bars div { display:flex; align-items:center; gap:8px; margin:6px 0; font-size:14px; }
+  .bars span.b { height:12px; border-radius:6px; }
+  .bars span.l { width:62px; }
+  .bars span.t { margin-left:auto; font-variant-numeric:tabular-nums; }
+  .stats { display:flex; justify-content:space-around; text-align:center; margin-bottom:6px; }
+  .stats b { display:block; font-size:24px; }
+  details summary { cursor:pointer; font-weight:600; }
+  .hint { font-size:13px; color:rgba(255,255,255,.7); line-height:1.4; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="status" id="status">Niet verbonden</div>
+    <button id="connectBtn">Verbind</button>
+  </div>
+
+  <div class="hr"><span class="num" id="hr">--</span> <span class="unit">bpm</span></div>
+  <div class="zone" id="zone">Geen hartslag<small id="zoneRange">&nbsp;</small></div>
+
+
+  <div class="card phase">
+    <div class="name" id="phaseName">Interval-timer</div>
+    <div class="time" id="phaseTime">0:00</div>
+    <div class="round" id="phaseRound">&nbsp;</div>
+    <div class="row" style="margin-top:12px">
+      <button id="minusBtn" class="ghost" disabled>&minus;5 sec</button>
+      <button id="plusBtn" class="ghost" disabled>+5 sec</button>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button id="startBtn">Start training</button>
+      <button id="stopBtn" class="ghost" disabled>Stop</button>
+    </div>
+  </div>
+
+  <div class="card" id="summary">
+    <div class="stats">
+      <div><b id="sAvg">--</b>gemiddeld</div>
+      <div><b id="sMax">--</b>hoogste</div>
+      <div><b id="sDur">0:00</b>duur</div>
+    </div>
+    <div class="bars" id="bars"></div>
+  </div>
+
+  <details class="card">
+    <summary>Instellingen</summary>
+    <div style="margin-top:12px; display:flex; flex-direction:column; gap:12px">
+      <div class="row">
+        <div><label>Max. hartslag</label><input id="maxHr" type="number" inputmode="numeric"></div>
+        <div><label>Rusthartslag</label><input id="restHr" type="number" inputmode="numeric"></div>
+      </div>
+      <div class="row">
+        <div><label>Sprint (sec)</label><input id="workSec" type="number" inputmode="numeric"></div>
+        <div><label>Rust (sec)</label><input id="restSec" type="number" inputmode="numeric"></div>
+        <div><label>Rondes</label><input id="rounds" type="number" inputmode="numeric"></div>
+      </div>
+      <div class="row">
+        <div><label>Warming-up (sec)</label><input id="warmSec" type="number" inputmode="numeric"></div>
+        <div><label>Geluid</label><button id="soundBtn" class="ghost" style="width:100%">Aan</button></div>
+      </div>
+      <p class="hint">Max. hartslag weet je niet? Een grove schatting is 220 min je leeftijd.
+        Rondes op 0 = geen timer, alleen hartslag en zones bijhouden.
+        Vergeet niet in de Google Health-app "Del puls" aan te zetten voordat je verbindt.</p>
+    </div>
+  </details>
+</div>
+
+<script>
+// ---------- Instellingen ----------
+const DEFAULTS = { maxHr:190, restHr:60, workSec:30, restSec:90, rounds:8, warmSec:180, sound:true };
+let cfg = { ...DEFAULTS };
+try { Object.assign(cfg, JSON.parse(localStorage.getItem('hrz-cfg') || '{}')); } catch(e) {}
+const save = () => { try { localStorage.setItem('hrz-cfg', JSON.stringify(cfg)); } catch(e) {} };
+const $ = id => document.getElementById(id);
+['maxHr','restHr','workSec','restSec','rounds','warmSec'].forEach(k => {
+  $(k).value = cfg[k];
+  $(k).addEventListener('change', () => { cfg[k] = Math.max(0, parseInt($(k).value) || 0); save(); renderBars(); });
+});
+$('soundBtn').textContent = cfg.sound ? 'Aan' : 'Uit';
+$('soundBtn').onclick = () => { cfg.sound = !cfg.sound; $('soundBtn').textContent = cfg.sound ? 'Aan' : 'Uit'; save(); };
+
+// ---------- Zones (hartslagreserve, zoals Karvonen) ----------
+const ZONES = [
+  { name:'Onder zone 1', desc:'rust',       color:'#1c1c1e', from:0   },
+  { name:'Zone 1',       desc:'herstel',    color:'#5b6470', from:.50 },
+  { name:'Zone 2',       desc:'rustig',     color:'#2f6fd6', from:.60 },
+  { name:'Zone 3',       desc:'duurtempo',  color:'#23a455', from:.70 },
+  { name:'Zone 4',       desc:'zwaar',      color:'#e8891c', from:.80 },
+  { name:'Zone 5',       desc:'maximaal',   color:'#d93636', from:.90 },
+];
+const bpmAt = f => Math.round(cfg.restHr + f * (cfg.maxHr - cfg.restHr));
+function zoneOf(hr) {
+  let z = 0;
+  ZONES.forEach((zn, i) => { if (hr >= bpmAt(zn.from)) z = i; });
+  return z;
+}
+
+// Achtergrond: kleur van de zone waarin je MOET zitten (blauw = rust/zone 2, rood = sprint/zone 4-5)
+const BLUE = [47,111,214], RED = [217,54,54], DARK = [17,17,17];
+const targetOf = ph => !ph ? DARK : (ph.name === 'Sprint' ? RED : BLUE);
+const rgb = c => `rgb(${c.map(Math.round).join(',')})`;
+function setTargetColor(now) {
+  const plan = session.plan, ph = plan[session.idx];
+  if (!session.running || !plan.length) { document.body.style.background = rgb(DARK); return; }
+  let col = targetOf(ph);
+  const next = plan[session.idx + 1];
+  const left = session.phaseEnd - now;
+  if (ph.sec > 0 && next && left < 5000) {          // laatste 5 sec: vervagen naar de volgende kleur
+    const t = 1 - Math.max(0, left) / 5000, nc = targetOf(next);
+    col = col.map((v, i) => v + (nc[i] - v) * t);
+  }
+  document.body.style.background = rgb(col);
+}
+
+// ---------- Bluetooth ----------
+let device = null, lastHr = null, lastZone = null;
+$('connectBtn').onclick = connect;
+async function connect() {
+  if (!navigator.bluetooth) {
+    alertStatus('Deze browser kan geen Bluetooth. Open de pagina in Bluefy.');
+    return;
+  }
+  try {
+    device = await navigator.bluetooth.requestDevice({ filters:[{ services:['heart_rate'] }] });
+    device.addEventListener('gattserverdisconnected', onDisconnect);
+    await startStream();
+  } catch (e) {
+    alertStatus('Verbinden mislukt: ' + (e.message || e));
+  }
+}
+async function startStream() {
+  $('status').textContent = 'Verbinden…';
+  const server = await device.gatt.connect();
+  const svc = await server.getPrimaryService('heart_rate');
+  const ch = await svc.getCharacteristic('heart_rate_measurement');
+  ch.addEventListener('characteristicvaluechanged', ev => onHr(parseHr(ev.target.value)));
+  await ch.startNotifications();
+  $('status').textContent = 'Verbonden: ' + (device.name || 'hartslagmeter');
+  $('connectBtn').textContent = 'Opnieuw';
+}
+function parseHr(dv) {
+  const flags = dv.getUint8(0);
+  return (flags & 1) ? dv.getUint16(1, true) : dv.getUint8(1);
+}
+async function onDisconnect() {
+  $('status').textContent = 'Verbinding kwijt, opnieuw proberen…';
+  for (let i = 0; i < 5; i++) {
+    try { await startStream(); return; } catch (e) { await new Promise(r => setTimeout(r, 2000)); }
+  }
+  $('status').textContent = 'Niet verbonden. Tik op Opnieuw.';
+}
+function alertStatus(msg) { $('status').textContent = msg; }
+
+// ---------- Hartslag verwerken ----------
+const history = []; // {t, hr}
+function onHr(hr) {
+  if (!hr) return;
+  lastHr = hr;
+  const now = Date.now();
+  history.push({ t:now, hr });
+  while (history.length && now - history[0].t > 180000) history.shift();
+  const z = zoneOf(hr);
+  $('hr').textContent = hr;
+  $('zone').firstChild.textContent = ZONES[z].name + ' · ' + ZONES[z].desc;
+  const lo = bpmAt(ZONES[z].from), hi = z < 5 ? bpmAt(ZONES[z+1].from) - 1 : cfg.maxHr;
+  $('zoneRange').textContent = z === 0 ? 'onder ' + bpmAt(.5) + ' bpm' : lo + '–' + hi + ' bpm';
+  if (lastZone !== null && z !== lastZone && session.running) beep(z > lastZone ? 880 : 520, 0.12);
+  lastZone = z;
+}
+
+// ---------- Training: timer + statistieken ----------
+const session = { running:false, start:0, zoneMs:[0,0,0,0,0,0], sum:0, n:0, max:0, plan:[], idx:0, phaseEnd:0 };
+let tick = null, wakeLock = null;
+
+function buildPlan() {
+  const p = [];
+  if (cfg.rounds > 0) {
+    if (cfg.warmSec > 0) p.push({ name:'Warming-up', sec:cfg.warmSec });
+    for (let r = 1; r <= cfg.rounds; r++) {
+      p.push({ name:'Sprint', sec:cfg.workSec, round:r });
+      if (r < cfg.rounds && cfg.restSec > 0) p.push({ name:'Rust', sec:cfg.restSec, round:r });
+    }
+    p.push({ name:'Cooling-down', sec:0 });
+  }
+  return p;
+}
+
+$('startBtn').onclick = async () => {
+  unlockAudio();
+  Object.assign(session, { running:true, start:Date.now(), zoneMs:[0,0,0,0,0,0], sum:0, n:0, max:0, plan:buildPlan(), idx:0 });
+  session.phaseEnd = session.plan.length ? Date.now() + session.plan[0].sec * 1000 : 0;
+  $('startBtn').disabled = true; $('stopBtn').disabled = false;
+  $('minusBtn').disabled = $('plusBtn').disabled = !session.plan.length;
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch(e) {}
+  if (session.plan.length) beep(660, 0.2);
+  let last = Date.now();
+  tick = setInterval(() => {
+    const now = Date.now(), dt = now - last; last = now;
+    if (lastHr) {
+      session.zoneMs[zoneOf(lastHr)] += dt;
+      session.sum += lastHr * dt; session.n += dt;
+      session.max = Math.max(session.max, lastHr);
+    }
+    updateTimer(now);
+    setTargetColor(now);
+    renderSummary(now);
+  }, 250);
+};
+function adjust(sec) {
+  if (!session.running || !session.plan.length) return;
+  const ph = session.plan[session.idx];
+  if (!ph || ph.sec <= 0) return;
+  session.phaseEnd = Math.max(Date.now(), session.phaseEnd + sec * 1000);
+  session._cd = null;
+  updateTimer(Date.now());
+}
+$('minusBtn').onclick = () => adjust(-5);
+$('plusBtn').onclick = () => adjust(5);
+$('stopBtn').onclick = () => {
+  session.running = false; session.stopAt = Date.now(); clearInterval(tick);
+  $('startBtn').disabled = false; $('stopBtn').disabled = true;
+  $('minusBtn').disabled = $('plusBtn').disabled = true;
+  $('phaseName').textContent = 'Klaar'; $('phaseRound').innerHTML = '&nbsp;';
+  try { wakeLock?.release(); } catch(e) {}
+  setTargetColor(Date.now());
+  renderSummary(Date.now());
+};
+
+function updateTimer(now) {
+  const plan = session.plan;
+  if (!plan.length) {
+    $('phaseName').textContent = 'Vrije training';
+    $('phaseTime').textContent = fmt(now - session.start);
+    return;
+  }
+  let ph = plan[session.idx];
+  if (ph.sec > 0 && now >= session.phaseEnd) {
+    session.idx = Math.min(session.idx + 1, plan.length - 1);
+    ph = plan[session.idx];
+    session.phaseEnd = now + ph.sec * 1000;
+    if (ph.name === 'Sprint') { beep(990, 0.15); setTimeout(() => beep(990, 0.3), 220); }
+    else beep(440, 0.4);
+  }
+  const left = ph.sec > 0 ? session.phaseEnd - now : now - session.phaseEnd;
+  if (ph.sec > 0 && left < 3500 && left > 0 && Math.ceil(left/1000) !== session._cd) { session._cd = Math.ceil(left/1000); beep(600, 0.06); }
+  $('phaseName').textContent = ph.name;
+  $('phaseTime').textContent = fmt(Math.abs(left));
+  $('phaseRound').textContent = ph.round ? 'Ronde ' + ph.round + ' van ' + cfg.rounds : (ph.sec === 0 ? 'Rustig uitlopen, tik op Stop als je klaar bent' : ' ');
+}
+
+function renderSummary(now) {
+  $('sAvg').textContent = session.n ? Math.round(session.sum / session.n) : '--';
+  $('sMax').textContent = session.max || '--';
+  $('sDur').textContent = session.start ? fmt((session.running ? now : session.stopAt || now) - session.start) : '0:00';
+  renderBars();
+}
+function renderBars() {
+  const total = session.zoneMs.reduce((a, b) => a + b, 0) || 1;
+  $('bars').innerHTML = ZONES.map((zn, i) => {
+    if (i === 0) return '';
+    const ms = session.zoneMs[i];
+    return `<div><span class="l">${zn.name}</span><span class="b" style="background:${zn.color};width:${Math.max(4, ms/total*60)}%"></span><span class="t">${fmt(ms)}</span></div>`;
+  }).join('');
+}
+const fmt = ms => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+
+// ---------- Geluid ----------
+let actx = null;
+function unlockAudio() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch(e) {} }
+function beep(freq, dur) {
+  if (!cfg.sound || !actx) return;
+  try {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.value = freq; o.connect(g); g.connect(actx.destination);
+    g.gain.setValueAtTime(0.25, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + dur);
+    o.start(); o.stop(actx.currentTime + dur);
+  } catch(e) {}
+}
+
+renderBars();
+</script>
+</body>
+</html>
