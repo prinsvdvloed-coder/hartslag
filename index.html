@@ -16,11 +16,15 @@
   button { font:inherit; border:0; border-radius:14px; padding:14px 18px; background:#fff; color:#111; font-weight:600; }
   button.ghost { background:var(--card); color:var(--fg); }
   button:disabled { opacity:.4; }
-  .hr { text-align:center; padding:10px 0 0; }
-  .hr .num { font-size:120px; font-weight:800; line-height:1; font-variant-numeric:tabular-nums; }
-  .hr .unit { font-size:18px; color:rgba(255,255,255,.75); }
-  .zone { text-align:center; font-size:26px; font-weight:700; }
-  .zone small { display:block; font-size:15px; font-weight:500; opacity:.8; margin-top:2px; }
+  .target { text-align:center; padding:6px 0 0; }
+  .target .tlabel { font-size:24px; font-weight:800; letter-spacing:.5px; text-transform:uppercase; }
+  .target .trange { font-size:84px; font-weight:800; line-height:1.05; font-variant-numeric:tabular-nums; }
+  .target .tunit { font-size:16px; color:rgba(255,255,255,.8); }
+  .now { text-align:center; }
+  .now .advice { font-size:34px; font-weight:800; line-height:1.15; }
+  .now .cur { font-size:18px; margin-top:6px; color:rgba(255,255,255,.9); }
+  .now .cur b { font-size:40px; font-variant-numeric:tabular-nums; }
+  .now .zn { font-size:14px; color:rgba(255,255,255,.75); margin-top:2px; }
   .card { background:var(--card); border-radius:18px; padding:14px; }
   canvas { width:100%; height:110px; display:block; }
   .phase { text-align:center; }
@@ -51,8 +55,17 @@
     </div>
   </div>
 
-  <div class="hr"><span class="num" id="hr">--</span> <span class="unit">bpm</span></div>
-  <div class="zone" id="zone">Geen hartslag<small id="zoneRange">&nbsp;</small></div>
+  <div class="target">
+    <div class="tlabel" id="tLabel">Druk op Start training</div>
+    <div class="trange" id="tRange">&nbsp;</div>
+    <div class="tunit" id="tUnit">&nbsp;</div>
+  </div>
+
+  <div class="card now">
+    <div class="advice" id="advice">&nbsp;</div>
+    <div class="cur">Nu: <b id="hr">--</b> bpm</div>
+    <div class="zn" id="zone">Geen hartslag</div>
+  </div>
 
 
   <div class="card phase">
@@ -119,8 +132,8 @@ $('soundBtn').onclick = () => { cfg.sound = !cfg.sound; $('soundBtn').textConten
 const ZONES = [
   { name:'Onder zone 1', desc:'rust',       color:'#1c1c1e', from:0   },
   { name:'Zone 1',       desc:'herstel',    color:'#5b6470', from:.50 },
-  { name:'Zone 2',       desc:'rustig',     color:'#2f6fd6', from:.60 },
-  { name:'Zone 3',       desc:'duurtempo',  color:'#23a455', from:.70 },
+  { name:'Zone 2',       desc:'rustig',     color:'#239650', from:.60 },
+  { name:'Zone 3',       desc:'duurtempo',  color:'#8a8f98', from:.70 },
   { name:'Zone 4',       desc:'zwaar',      color:'#e8891c', from:.80 },
   { name:'Zone 5',       desc:'maximaal',   color:'#d93636', from:.90 },
 ];
@@ -131,21 +144,50 @@ function zoneOf(hr) {
   return z;
 }
 
-// Achtergrond: kleur van de zone waarin je MOET zitten (blauw = rust/zone 2, rood = sprint/zone 4-5)
-const BLUE = [47,111,214], RED = [217,54,54], DARK = [17,17,17];
-const targetOf = ph => !ph ? DARK : (ph.name === 'Sprint' ? RED : BLUE);
+// Doelzone per blok: rust/warming-up/cooling-down = zone 2 (groen), sprint = zone 5 (rood), anders grijs
+const GREEN = [35,150,80], RED = [210,45,45], GREY = [58,58,62];
+const targetZone = ph => !ph ? null : (ph.name === 'Sprint' ? 5 : 2);
+const colorOf = z => z === 5 ? RED : z === 2 ? GREEN : GREY;
 const rgb = c => `rgb(${c.map(Math.round).join(',')})`;
+function currentTarget() {
+  if (!session.running || !session.plan.length) return null;
+  return targetZone(session.plan[session.idx]);
+}
+function zoneRange(z) {
+  return [bpmAt(ZONES[z].from), z < 5 ? bpmAt(ZONES[z + 1].from) - 1 : cfg.maxHr];
+}
 function setTargetColor(now) {
   const plan = session.plan, ph = plan[session.idx];
-  if (!session.running || !plan.length) { document.body.style.background = rgb(DARK); return; }
-  let col = targetOf(ph);
-  const next = plan[session.idx + 1];
-  const left = session.phaseEnd - now;
-  if (ph.sec > 0 && next && left < 5000) {          // laatste 5 sec: vervagen naar de volgende kleur
-    const t = 1 - Math.max(0, left) / 5000, nc = targetOf(next);
-    col = col.map((v, i) => v + (nc[i] - v) * t);
+  let col = colorOf(currentTarget());
+  if (session.running && ph) {
+    const next = plan[session.idx + 1], left = session.phaseEnd - now;
+    if (ph.sec > 0 && next && left < 5000) {          // laatste 5 sec: vervagen naar de volgende kleur
+      const t = 1 - Math.max(0, left) / 5000, nc = colorOf(targetZone(next));
+      col = col.map((v, i) => v + (nc[i] - v) * t);
+    }
   }
   document.body.style.background = rgb(col);
+  renderTarget();
+}
+function renderTarget() {
+  const z = currentTarget();
+  if (z === null) {
+    $('tLabel').textContent = session.running ? 'Vrije training' : 'Druk op Start training';
+    $('tRange').innerHTML = '&nbsp;'; $('tUnit').innerHTML = '&nbsp;';
+    $('advice').innerHTML = '&nbsp;';
+    return;
+  }
+  const [lo, hi] = zoneRange(z);
+  $('tLabel').textContent = z === 5 ? 'Sprint · zone 5' : 'Rustig · zone 2';
+  $('tRange').textContent = z === 5 ? lo + '+' : lo + '–' + hi;
+  $('tUnit').textContent = 'doelhartslag (bpm)';
+  let adv = 'Wacht op hartslag…';
+  if (lastHr) {
+    if (lastHr < lo) adv = z === 5 ? '▲ Harder! Geef alles' : '▲ Iets harder lopen';
+    else if (lastHr > hi) adv = '▼ Rustiger aan';
+    else adv = '✓ Goed zo, houd vast';
+  }
+  $('advice').textContent = adv;
 }
 
 // ---------- Bluetooth ----------
@@ -198,7 +240,7 @@ $('demoBtn').onclick = () => {
   $('demoBtn').textContent = 'Stop demo'; $('status').textContent = 'Demo (nep-hartslag)';
   demoTimer = setInterval(() => {
     const ph = session.running && session.plan.length ? session.plan[session.idx] : null;
-    const target = !session.running ? 75 : (ph && ph.name === 'Sprint' ? cfg.maxHr - 10 : bpmAt(.62));
+    const target = !session.running ? 75 : (ph && ph.name === 'Sprint' ? cfg.maxHr - 4 : bpmAt(.65));
     demoHr += (target - demoHr) * 0.18 + (Math.random() - 0.5) * 3;
     onHr(Math.round(demoHr));
   }, 1000);
@@ -214,10 +256,8 @@ function onHr(hr) {
   while (history.length && now - history[0].t > 180000) history.shift();
   const z = zoneOf(hr);
   $('hr').textContent = hr;
-  $('zone').firstChild.textContent = ZONES[z].name + ' · ' + ZONES[z].desc;
-  const lo = bpmAt(ZONES[z].from), hi = z < 5 ? bpmAt(ZONES[z+1].from) - 1 : cfg.maxHr;
-  $('zoneRange').textContent = z === 0 ? 'onder ' + bpmAt(.5) + ' bpm' : lo + '–' + hi + ' bpm';
-  if (lastZone !== null && z !== lastZone && session.running) beep(z > lastZone ? 880 : 520, 0.12);
+  $('zone').textContent = 'je zit nu in ' + (z === 0 ? 'geen zone (rust)' : ZONES[z].name.toLowerCase() + ' · ' + ZONES[z].desc);
+  renderTarget();
   lastZone = z;
 }
 
@@ -276,6 +316,7 @@ $('stopBtn').onclick = () => {
   $('phaseName').textContent = 'Klaar'; $('phaseRound').innerHTML = '&nbsp;';
   try { wakeLock?.release(); } catch(e) {}
   setTargetColor(Date.now());
+  $('tLabel').textContent = 'Klaar, goed gedaan';
   renderSummary(Date.now());
 };
 
@@ -331,7 +372,7 @@ function beep(freq, dur) {
   } catch(e) {}
 }
 
-renderBars();
+renderBars(); setTargetColor(Date.now());
 </script>
 </body>
 </html>
