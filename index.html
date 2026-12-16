@@ -16,15 +16,15 @@
   button { font:inherit; border:0; border-radius:14px; padding:14px 18px; background:#fff; color:#111; font-weight:600; }
   button.ghost { background:var(--card); color:var(--fg); }
   button:disabled { opacity:.4; }
-  .target { text-align:center; padding:6px 0 0; }
-  .target .tlabel { font-size:24px; font-weight:800; letter-spacing:.5px; text-transform:uppercase; }
-  .target .trange { font-size:84px; font-weight:800; line-height:1.05; font-variant-numeric:tabular-nums; }
-  .target .tunit { font-size:16px; color:rgba(255,255,255,.8); }
-  .now { text-align:center; }
-  .now .advice { font-size:34px; font-weight:800; line-height:1.15; }
-  .now .cur { font-size:18px; margin-top:6px; color:rgba(255,255,255,.9); }
-  .now .cur b { font-size:40px; font-variant-numeric:tabular-nums; }
-  .now .zn { font-size:14px; color:rgba(255,255,255,.75); margin-top:2px; }
+  .now { text-align:center; padding:6px 0 0; }
+  .now .advice { font-size:30px; font-weight:800; line-height:1.15; min-height:36px; }
+  .now .cur b { font-size:110px; font-weight:800; line-height:1.05; font-variant-numeric:tabular-nums; }
+  .now .cur span { font-size:18px; color:rgba(255,255,255,.8); }
+  .now .zn { font-size:15px; color:rgba(255,255,255,.8); }
+  .target { text-align:center; }
+  .target .tlabel { font-size:18px; font-weight:800; letter-spacing:.5px; text-transform:uppercase; }
+  .target .trange { font-size:44px; font-weight:800; line-height:1.1; font-variant-numeric:tabular-nums; }
+  .target .tunit { font-size:14px; color:rgba(255,255,255,.8); }
   .card { background:var(--card); border-radius:18px; padding:14px; }
   canvas { width:100%; height:110px; display:block; }
   .phase { text-align:center; }
@@ -55,18 +55,17 @@
     </div>
   </div>
 
-  <div class="target">
+  <div class="now">
+    <div class="advice" id="advice">&nbsp;</div>
+    <div class="cur"><b id="hr">--</b> <span>bpm</span></div>
+    <div class="zn" id="zone">Geen hartslag</div>
+  </div>
+
+  <div class="card target">
     <div class="tlabel" id="tLabel">Druk op Start training</div>
     <div class="trange" id="tRange">&nbsp;</div>
     <div class="tunit" id="tUnit">&nbsp;</div>
   </div>
-
-  <div class="card now">
-    <div class="advice" id="advice">&nbsp;</div>
-    <div class="cur">Nu: <b id="hr">--</b> bpm</div>
-    <div class="zn" id="zone">Geen hartslag</div>
-  </div>
-
 
   <div class="card phase">
     <div class="name" id="phaseName">Interval-timer</div>
@@ -178,7 +177,7 @@ function renderTarget() {
     return;
   }
   const [lo, hi] = zoneRange(z);
-  $('tLabel').textContent = z === 5 ? 'Sprint · zone 5' : 'Rustig · zone 2';
+  $('tLabel').textContent = z === 5 ? 'Doel: sprint · zone 5' : 'Doel: rustig · zone 2';
   $('tRange').textContent = z === 5 ? lo + '+' : lo + '–' + hi;
   $('tUnit').textContent = 'doelhartslag (bpm)';
   let adv = 'Wacht op hartslag…';
