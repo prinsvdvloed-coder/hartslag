@@ -65,6 +65,12 @@
            background:#1c1c1e; border-radius:20px; padding:20px; }
   .modal h2 { margin:0; font-size:22px; }
   .modal button { width:100%; text-align:left; }
+  .ytFrame { position:relative; width:100%; padding-top:56.25%; border-radius:14px; overflow:hidden; background:#000; }
+  .ytFrame iframe { position:absolute; inset:0; width:100%; height:100%; border:0; }
+  body.video .now .cur b { font-size:64px; }
+  body.video .now .advice { font-size:24px; min-height:28px; }
+  body.video .target .trange { font-size:30px; }
+  body.video .phase .time { font-size:40px; }
   .closeRow { display:flex; justify-content:space-between; align-items:center; }
 </style>
 </head>
@@ -73,11 +79,31 @@
   <div class="top">
     <button id="menuBtn" class="ghost menuBtn"><span class="ic">☰</span><span class="wo" id="woName">Intervallen</span></button>
     <div style="display:flex; gap:8px">
+      <button id="ytBtn" class="ghost" aria-label="YouTube">▶︎</button>
       <button id="demoBtn" class="ghost">Demo</button>
       <button id="connectBtn">Verbind</button>
     </div>
   </div>
   <div class="status" id="status">Niet verbonden</div>
+
+  <div class="card" id="ytForm" style="display:none">
+    <label>Plak hier een YouTube-link</label>
+    <input id="ytInput" type="url" placeholder="https://youtu.be/..." autocomplete="off" autocapitalize="off">
+    <div class="row" style="margin-top:10px">
+      <button id="ytPaste" class="ghost">Plak</button>
+      <button id="ytGo">Afspelen</button>
+    </div>
+    <p class="hint" id="ytMsg" style="margin-top:8px">Tip: in de YouTube-app tik je op Delen → Kopieer link.</p>
+  </div>
+
+  <div id="ytBox" style="display:none">
+    <div class="ytFrame"><iframe id="ytFrame" allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+      referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
+    <div class="row" style="margin-top:8px">
+      <button id="ytChange" class="ghost">Ander filmpje</button>
+      <button id="ytClose" class="ghost">Sluit video</button>
+    </div>
+  </div>
 
   <div class="now">
     <div class="advice" id="advice">&nbsp;</div>
@@ -576,6 +602,41 @@ function handleFeedback(fb) {
 }
 function syncInputs() { document.querySelectorAll('input[data-k]').forEach(inp => inp.value = cfg[inp.dataset.k]); }
 
+// ---------- YouTube ----------
+function ytId(url) {
+  url = (url || '').trim();
+  const m = url.match(/(?:youtu\.be\/|v=|\/shorts\/|\/live\/|\/embed\/)([A-Za-z0-9_-]{11})/);
+  if (m) return m[1];
+  return /^[A-Za-z0-9_-]{11}$/.test(url) ? url : null;
+}
+function showVideo(id) {
+  $('ytFrame').src = 'https://www.youtube-nocookie.com/embed/' + id + '?playsinline=1&rel=0&modestbranding=1';
+  $('ytBox').style.display = ''; $('ytForm').style.display = 'none';
+  document.body.classList.add('video');
+  cfg.ytId = id; save();
+}
+function closeVideo() {
+  $('ytFrame').src = 'about:blank';
+  $('ytBox').style.display = 'none'; document.body.classList.remove('video');
+  cfg.ytId = null; save();
+}
+$('ytBtn').onclick = () => {
+  const open = $('ytForm').style.display !== 'none';
+  $('ytForm').style.display = open ? 'none' : '';
+  if (!open) { $('ytMsg').textContent = 'Tip: in de YouTube-app tik je op Delen → Kopieer link.'; $('ytInput').focus(); }
+};
+$('ytChange').onclick = () => { $('ytForm').style.display = ''; $('ytInput').focus(); };
+$('ytClose').onclick = closeVideo;
+$('ytPaste').onclick = async () => {
+  try { $('ytInput').value = await navigator.clipboard.readText(); }
+  catch (e) { $('ytMsg').textContent = 'Plakken via de knop lukt hier niet. Houd het invulveld ingedrukt en kies Plak.'; }
+};
+$('ytGo').onclick = () => {
+  const id = ytId($('ytInput').value);
+  if (!id) { $('ytMsg').textContent = 'Dit lijkt geen YouTube-link. Kopieer de link via Delen → Kopieer link.'; return; }
+  showVideo(id); $('ytInput').value = '';
+};
+
 // ---------- Geluid ----------
 let actx = null;
 function unlockAudio() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch(e) {} }
@@ -590,6 +651,7 @@ function beep(freq, dur) {
   } catch(e) {}
 }
 
+if (cfg.ytId) showVideo(cfg.ytId);
 markSelected(); renderZoneList(); renderBars(); setTargetColor(Date.now()); renderHist();
 </script>
 </body>
