@@ -2,7 +2,7 @@
 <html lang="nl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Hartslag Zones</title>
 <style>
   :root { --fg:#fff; --card:rgba(255,255,255,.10); }
@@ -67,6 +67,20 @@
   .modal button { width:100%; text-align:left; }
   .ytFrame { position:relative; width:100%; padding-top:56.25%; border-radius:14px; overflow:hidden; background:#000; }
   .ytFrame iframe { position:absolute; inset:0; width:100%; height:100%; border:0; }
+  #ytHud, #ytExit { display:none; }
+  body.big { overflow:hidden; }
+  body.big #ytStage { position:fixed; inset:0; z-index:30; background:#000;
+                      border:6px solid var(--edge, rgb(58,58,62)); transition:border-color .8s;
+                      display:flex; align-items:center; justify-content:center; }
+  body.big .ytFrame { padding-top:0; width:100%; height:100%; border-radius:0; }
+  body.big #ytHud { display:block; position:absolute; top:10px; left:calc(12px + env(safe-area-inset-left));
+                    background:rgba(0,0,0,.55); border-radius:12px; padding:6px 12px; pointer-events:none; line-height:1.1; }
+  #ytHud .hHr b { font-size:40px; font-weight:800; font-variant-numeric:tabular-nums; }
+  #ytHud .hHr span { font-size:26px; margin-left:6px; }
+  #ytHud .hTg { font-size:15px; font-weight:600; color:rgba(255,255,255,.9); }
+  #ytHud .hTm { font-size:13px; color:rgba(255,255,255,.75); margin-top:2px; }
+  body.big #ytExit { display:block; position:absolute; top:10px; right:calc(12px + env(safe-area-inset-right));
+                     padding:8px 12px; background:rgba(0,0,0,.55); color:#fff; border-radius:12px; font-size:18px; }
   body.video .now .cur b { font-size:64px; }
   body.video .now .advice { font-size:24px; min-height:28px; }
   body.video .target .trange { font-size:30px; }
@@ -97,8 +111,17 @@
   </div>
 
   <div id="ytBox" style="display:none">
-    <div class="ytFrame"><iframe id="ytFrame" allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-      referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
+    <div id="ytStage">
+      <div class="ytFrame"><iframe id="ytFrame" allow="autoplay; encrypted-media; picture-in-picture"
+        referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
+      <div id="ytHud">
+        <div class="hHr"><b id="hudHr">--</b><span id="hudArrow"></span></div>
+        <div class="hTg" id="hudTarget">doel --</div>
+        <div class="hTm" id="hudTime"></div>
+      </div>
+      <button id="ytExit" aria-label="Klein scherm">✕</button>
+    </div>
+    <button id="ytBig" style="width:100%; margin-top:8px">⛶ Groot scherm</button>
     <div class="row" style="margin-top:8px">
       <button id="ytChange" class="ghost">Ander filmpje</button>
       <button id="ytClose" class="ghost">Sluit video</button>
@@ -334,6 +357,7 @@ function setTargetColor() {
     col = lastHr < lo ? BLUE : (ph.zone < 5 && lastHr > hi) ? RED : GREEN;
   }
   document.body.style.background = col;
+  document.documentElement.style.setProperty('--edge', col);
   renderTarget();
 }
 function renderTarget() {
@@ -341,6 +365,7 @@ function renderTarget() {
   if (!ph) {
     $('tLabel').textContent = session.done ? 'Klaar, goed gedaan!' : 'Druk op Start training';
     $('tRange').innerHTML = '&nbsp;'; $('tUnit').innerHTML = '&nbsp;'; $('advice').innerHTML = '&nbsp;';
+    renderHud(null);
     return;
   }
   const z = ph.zone, [lo, hi] = zoneRange(z);
@@ -354,6 +379,13 @@ function renderTarget() {
     else adv = '✓ Goed zo, houd vast';
   }
   $('advice').textContent = adv;
+  renderHud(z, lo, hi);
+}
+function renderHud(z, lo, hi) {
+  $('hudHr').textContent = lastHr || '--';
+  if (z == null) { $('hudTarget').textContent = session.done ? 'klaar!' : 'geen training'; $('hudArrow').textContent = ''; return; }
+  $('hudTarget').textContent = 'doel ' + (z === 5 ? lo + '+' : lo + '–' + hi);
+  $('hudArrow').textContent = !lastHr ? '' : lastHr < lo ? '▲' : (z < 5 && lastHr > hi) ? '▼' : '✓';
 }
 
 // ---------- Bluetooth ----------
@@ -453,6 +485,7 @@ function finish(label) {
   $('minusBtn').disabled = $('plusBtn').disabled = true;
   $('phaseName').textContent = label; $('phaseTime').textContent = fmt(session.stopAt - session.start);
   $('phaseRound').textContent = 'totale tijd';
+  $('hudTime').textContent = '';
   try { wakeLock?.release(); } catch(e) {}
   setTargetColor(Date.now());
   renderSummary(Date.now());
@@ -474,6 +507,7 @@ function updateTimer(now) {
   if (left < 3500 && left > 0 && Math.ceil(left / 1000) !== session._cd) { session._cd = Math.ceil(left / 1000); beep(600, 0.06); }
   $('phaseName').textContent = ph.name;
   $('phaseTime').textContent = fmt(left + 999);
+  $('hudTime').textContent = ph.name + ' · ' + fmt(left + 999);
   $('phaseRound').textContent = ph.round ? 'Ronde ' + ph.round + ' van ' + ph.of : (session.plan[session.idx + 1] ? 'Hierna: ' + session.plan[session.idx + 1].name.toLowerCase() : 'Laatste blok');
 }
 
@@ -617,7 +651,7 @@ function showVideo(id) {
 }
 function closeVideo() {
   $('ytFrame').src = 'about:blank';
-  $('ytBox').style.display = 'none'; document.body.classList.remove('video');
+  $('ytBox').style.display = 'none'; document.body.classList.remove('video', 'big');
   cfg.ytId = null; save();
 }
 $('ytBtn').onclick = () => {
@@ -627,6 +661,8 @@ $('ytBtn').onclick = () => {
 };
 $('ytChange').onclick = () => { $('ytForm').style.display = ''; $('ytInput').focus(); };
 $('ytClose').onclick = closeVideo;
+$('ytBig').onclick = () => { document.body.classList.add('big'); window.scrollTo(0, 0); };
+$('ytExit').onclick = () => document.body.classList.remove('big');
 $('ytPaste').onclick = async () => {
   try { $('ytInput').value = await navigator.clipboard.readText(); }
   catch (e) { $('ytMsg').textContent = 'Plakken via de knop lukt hier niet. Houd het invulveld ingedrukt en kies Plak.'; }
